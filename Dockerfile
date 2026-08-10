@@ -1,4 +1,4 @@
-FROM python:3.12.13-slim@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36
+FROM python:3.12.13-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df
 
 WORKDIR /code
 
@@ -7,8 +7,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Create a non-root user
-RUN addgroup --gid 1001 appuser && \
-    adduser --uid 1001 --gid 1001 --disabled-password --gecos "" appuser
+RUN addgroup -g 1001 appuser && \
+    adduser -D -H -u 1001 -G appuser appuser
 
 # Copy the library and application
 COPY --chown=appuser:appuser hdhomerun_epg/ /code/hdhomerun_epg/
