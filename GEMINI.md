@@ -43,7 +43,7 @@ Recently refactored from a single script to a modular modern web application.
     ```
 3.  **Docker**:
     ```bash
-    docker-compose up --build
+    docker compose up --build
     ```
 
 ## Configuration (Env Vars)
