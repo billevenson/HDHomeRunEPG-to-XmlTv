@@ -2,8 +2,11 @@ import datetime
 import xml.etree.ElementTree as ET
 import logging
 import pytz
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from urllib.parse import urlparse
 from tzlocal import get_localzone
+
+from .config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +19,26 @@ except Exception as e:
 
 
 class XMLTVGenerator:
-    def __init__(self, filename: str = "epg.xml"):
+    def __init__(
+        self,
+        filename: str = "epg.xml",
+        inject_sports_episode: Optional[bool] = None,
+        sports_episode_titles: Optional[str] = None,
+    ):
         self.filename = filename
+        self.inject_sports_episode = (
+            settings.sports_episode_inject
+            if inject_sports_episode is None
+            else inject_sports_episode
+        )
+        titles = (
+            settings.sports_episode_titles
+            if sports_episode_titles is None
+            else sports_episode_titles
+        )
+        self.sports_episode_titles = frozenset(
+            t.strip() for t in titles.split(",") if t.strip()
+        )
         self.root = ET.Element("tv")
         self.root.set("source-info-name", "HDHomeRun")
         self.root.set("generator-info-name", "HDHomeRunEPG_to_XmlTv_Lib")
@@ -82,6 +103,10 @@ class XMLTVGenerator:
 
             if "EpisodeNumber" in programme_data:
                 self._add_episode_num(programme, programme_data["EpisodeNumber"])
+            elif self.inject_sports_episode and self._wants_sports_episode(
+                programme_data
+            ):
+                self._add_sports_episode_num(programme, programme_data, start_time)
 
             self._handle_new_or_previously_shown(programme, programme_data)
 
@@ -107,6 +132,43 @@ class XMLTVGenerator:
                 ).text = f"{series}.{episode}.0/0"
         except (ValueError, IndexError):
             pass
+
+    @staticmethod
+    def _has_movie_signal(data: Dict[str, Any]) -> bool:
+        """Movies category, or a title image id of the form MV<digits>."""
+        if "Movies" in data.get("Filter", []):
+            return True
+        image_id = urlparse(data.get("ImageURL", "")).path.rsplit("/", 1)[-1]
+        return image_id.startswith("MV")
+
+    def _wants_sports_episode(self, data: Dict[str, Any]) -> bool:
+        """Sports category or allowlisted title, and no movie signal."""
+        if self._has_movie_signal(data):
+            return False
+        return (
+            "Sports" in data.get("Filter", [])
+            or data.get("Title") in self.sports_episode_titles
+        )
+
+    def _add_sports_episode_num(
+        self,
+        programme: ET.Element,
+        programme_data: Dict[str, Any],
+        start_time: datetime.datetime,
+    ) -> None:
+        """
+        Add onscreen episode-num S<year>E<MMDDHHMM><major channel>, from the
+        airing's start time in UTC (independent of the container's TZ). The
+        major channel is the integer part of GuideNumber, zero-padded to two
+        digits (09 for both 9.1 and 9.9), so simulcasts share one number.
+        """
+        major = str(programme_data["GuideNumber"]).split(".")[0]
+        if not major.isdigit():
+            return
+        utc = start_time.astimezone(pytz.UTC)
+        ET.SubElement(
+            programme, "episode-num", system="onscreen"
+        ).text = f"S{utc:%Y}E{utc:%m%d%H%M}{int(major):02d}"
 
     def _handle_new_or_previously_shown(
         self, programme: ET.Element, data: Dict[str, Any]
